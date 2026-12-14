@@ -190,3 +190,24 @@ func TestEnsureClusterSchemerParallelShards(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// An abort during a host pass must also put an already-serving host back into the Services.
+// reconcileHostPrepare drained it, and includeHost is the only writer that restores the ready mark,
+// so returning on an abort leaves the pod and Service without the mark until some later pass
+// happens to re-admit it. A host that never reached ObjectStatusCreated stays out.
+func TestShouldRestoreHostToServiceOnAbort(t *testing.T) {
+	hostWithStatus := func(s types.ObjectStatus) *api.Host {
+		host := &api.Host{Name: "0-0"}
+		host.GetReconcileAttributes().SetStatus(s)
+		return host
+	}
+
+	t.Run("an existing host is restored to service", func(t *testing.T) {
+		require.True(t, shouldRestoreHostToServiceOnDeferral(hostWithStatus(types.ObjectStatusCreated), common.ErrCRUDAbort),
+			"an aborted pass must not leave a serving host drained")
+	})
+
+	t.Run("a never-created host stays out", func(t *testing.T) {
+		require.False(t, shouldRestoreHostToServiceOnDeferral(hostWithStatus(types.ObjectStatusRequested), common.ErrCRUDAbort))
+	})
+}
