@@ -209,3 +209,32 @@ func TestShouldForceRestartHostIsStableWithinPass(t *testing.T) {
 	require.Equal(t, before, after,
 		"the same host with unchanged desired state must get the same restart decision throughout one pass")
 }
+
+// Characterization of current behaviour: spec.restart RollingUpdate forces a restart of
+// every host on every pass, even a healthy host whose configuration is identical to the
+// last completed generation (so it already runs the current config). The decision does
+// not change between passes.
+func TestShouldForceRestartHostRollingUpdateRestartsUnchangedHostEveryPass(t *testing.T) {
+	cr := newTwoReplicaCR("r1", "r2")
+	cr.SetAncestor(newTwoReplicaCR("r1", "r2"))
+	cr.Spec.Restart = types.NewString(api.RestartRollingUpdate)
+	host := cr.Spec.Configuration.Clusters[0].Layout.Shards[0].Hosts[0]
+
+	healthyPod := &core.Pod{Status: core.PodStatus{
+		Phase:             core.PodRunning,
+		ContainerStatuses: []core.ContainerStatus{{Ready: true}},
+	}}
+	w := &worker{
+		a: a.NewAnnouncer(nil, nil),
+		c: &Controller{kube: &statusFakeKube{pod: &statusFakePod{pod: healthyPod}}},
+	}
+
+	for pass := 1; pass <= 3; pass++ {
+		require.True(t, w.shouldForceRestartHost(context.Background(), host),
+			"pass %d: RollingUpdate restarts the host although nothing changed and the pod is healthy", pass)
+	}
+
+	cr.Spec.Restart = nil
+	require.False(t, w.shouldForceRestartHost(context.Background(), host),
+		"without spec.restart RollingUpdate the same unchanged host is not restarted")
+}
