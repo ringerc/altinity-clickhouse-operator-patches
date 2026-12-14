@@ -18,9 +18,15 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	core "k8s.io/api/core/v1"
+	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	api "github.com/altinity/clickhouse-operator/pkg/apis/clickhouse.altinity.com/v1"
 	"github.com/altinity/clickhouse-operator/pkg/apis/common/types"
+	"github.com/altinity/clickhouse-operator/pkg/chop"
 	a "github.com/altinity/clickhouse-operator/pkg/controller/common/announcer"
 	"github.com/altinity/clickhouse-operator/pkg/model"
 )
@@ -165,4 +171,41 @@ func TestReconcileReloadabilityWithoutTask(t *testing.T) {
 	if w.reloadability != nil {
 		t.Fatal("a worker without a task must not store a cache: shard goroutines would race on it")
 	}
+}
+
+// The restart decision for a host is made once per reconcile pass. Time passing during the
+// pass (here: the pod crossing the sustained-NotReady threshold while queries drain) must
+// not change it, otherwise the host is drained on one answer and restarted on another.
+func TestShouldForceRestartHostIsStableWithinPass(t *testing.T) {
+	cfg := chop.Config()
+	prev := cfg.Reconcile.Recovery.OnStatus.Completed.OnPodNotReady
+	cfg.Reconcile.Recovery.OnStatus.Completed.OnPodNotReady = types.NewString(api.RecoveryActionRetry)
+	t.Cleanup(func() { cfg.Reconcile.Recovery.OnStatus.Completed.OnPodNotReady = prev })
+
+	cr := newTwoReplicaCR("r1", "r2")
+	cr.SetAncestor(newTwoReplicaCR("r1", "r2"))
+	host := cr.Spec.Configuration.Clusters[0].Layout.Shards[0].Hosts[0]
+
+	threshold := cfg.CompletedOnPodNotReadyThreshold()
+	pod := &core.Pod{Status: core.PodStatus{
+		Phase: core.PodRunning,
+		Conditions: []core.PodCondition{{
+			Type:               core.PodReady,
+			Status:             core.ConditionFalse,
+			LastTransitionTime: meta.NewTime(time.Now().Add(-threshold / 2)),
+		}},
+	}}
+	w := &worker{
+		a: a.NewAnnouncer(nil, nil),
+		c: &Controller{kube: &statusFakeKube{pod: &statusFakePod{pod: pod}}},
+	}
+
+	before := w.shouldForceRestartHost(context.Background(), host)
+
+	// The pod has now been NotReady past the threshold; desired state is unchanged.
+	pod.Status.Conditions[0].LastTransitionTime = meta.NewTime(time.Now().Add(-threshold - time.Minute))
+
+	after := w.shouldForceRestartHost(context.Background(), host)
+	require.Equal(t, before, after,
+		"the same host with unchanged desired state must get the same restart decision throughout one pass")
 }
