@@ -152,13 +152,17 @@ func (r *ChiReconcile) MergeFrom(from *ChiReconcile, _type MergeType) *ChiReconc
 	return r
 }
 
+// DefaultConfigMapPropagationTimeout is the ConfigMap propagation timeout, in seconds,
+// used when the CR does not specify one.
+const DefaultConfigMapPropagationTimeout = 10
+
 // SetDefaults set default values for reconcile
 func (r *ChiReconcile) SetDefaults() *ChiReconcile {
 	if r == nil {
 		return nil
 	}
 	r.Policy = ReconcilingPolicyUnspecified
-	r.ConfigMapPropagationTimeout = 10
+	r.ConfigMapPropagationTimeout = DefaultConfigMapPropagationTimeout
 	r.Cleanup = NewCleanup().SetDefaults()
 	return r
 }

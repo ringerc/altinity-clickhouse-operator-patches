@@ -356,8 +356,11 @@ func (n *Normalizer) normalizeReconcile(reconcile *chi.ChiReconcile) *chi.ChiRec
 		reconcile.SetPolicy(chi.ReconcilingPolicyUnspecified)
 	}
 
-	// ConfigMapPropagationTimeout
-	// No normalization yet
+	// ConfigMapPropagationTimeout - default it when omitted, also from a non-empty reconcile section.
+	// An omitted value and an explicit 0 are the same to the API type, so 0 cannot disable the wait.
+	if !reconcile.HasConfigMapPropagationTimeout() {
+		reconcile.SetConfigMapPropagationTimeout(chi.DefaultConfigMapPropagationTimeout)
+	}
 
 	// Cleanup
 	reconcile.SetCleanup(n.normalizeReconcileCleanup(reconcile.GetCleanup()))
