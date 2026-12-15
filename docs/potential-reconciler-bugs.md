@@ -275,7 +275,7 @@ today. Seriousness is the author's reading of the code, not reproduced.
 | # | Seriousness | Test | Status |
 |---|---|---|---|
 | 1 | high | `TestHostSoftwareRestartWaitsForConfigMapPropagation` | Failing. Calls `hostSoftwareRestart` directly; needs a different entry point if the fix lands in `reconcileHostStatefulSet` or `hostForceRestart`. |
-| 2 | medium-low | `TestShouldExcludeHostDrainsTemplateOnlyRollout` | Failing. |
+| 2 | medium-low | `TestShouldExcludeHostDrainsTemplateOnlyRollout`; kind `03` | Failing. Reproduced on kind: pods rolled with no host drained. |
 | 3 | low-medium | `TestShouldForceRestartHostIsStableWithinPass` | Failing. Flip faked by moving the pod NotReady time past the threshold; the transient-query-error flip is not covered. |
 | 4 | high (with 11) | `TestShouldRestoreHostToServiceOnAbort` | Failing. Covers only the deciding function, not the `reconcileHost` call site. The fix must change the existing "hard error restores nothing" subtest and probably rename the function. |
 | 5 | medium-high | none | Blocked. `waitHostHasNoReplicationDelay` polls with a 100-year timeout and a schemer error reads as zero delay, so a failure can't happen in a unit test without a small timeout seam. Expected behaviour undecided (return the lag error is the leading option). |
@@ -283,10 +283,10 @@ today. Seriousness is the author's reading of the code, not reproduced.
 | 7 | low-medium | `TestReadyMarkUpdateFailureIsReturned` | Failing. Covers the labeler only; `includeHostIntoService` and `excludeHostFromService` also discard the result and are not covered. |
 | 8 | low | `TestShouldForceRestartHostRollingUpdateRestartsUnchangedHostEveryPass` | Passes today; documents current behaviour, which may be by design. |
 | 9 | high | `TestHostSoftwareRestartWaitsWhenConfigMapWriteTimeUnknown` | Failing. A new task has no ConfigMap write time, as after an operator restart; the first in-place restart of a pass must still wait the full timeout, and later ones in the same pass must not wait again. |
-| 10 | medium | none | Blocked. Nothing records the config a host runs or when config changed; the ancestor is the only record and is stale in this case. Same decision as 9. |
-| 11 | amplifies 4 | none | Not unit-testable: informer/queue wiring. Needs kind or e2e that checks no reconcile starts after an Abort. |
-| 12 | out of scope | none | Not unit-testable: deployment property. Inspection, or kind with two replicas. |
-| 13 | high | none | Not unit-testable: kubelet refresh behaviour. Needs kind with a canary macro. The operator-side part is the same missing wait as 1 and 9. |
+| 10 | medium | kind `05` (no unit test) | Reproduced on kind: a retry pass restarted in place a pod that already had the new config. Unit test blocked: Nothing records the config a host runs or when config changed; the ancestor is the only record and is stale in this case. Same decision as 9. |
+| 11 | amplifies 4 | kind `04` (partial) | Not unit-testable. On kind the retry started when the aborted host's pod went NotReady to Ready, which re-included the host, so the bad case needs an Abort with no pod transition; not reproduced. |
+| 12 | out of scope | kind `07` | Reproduced on kind: two operator replicas both reconciled one CHI change. |
+| 13 | high | kind `02`, `01` | `02` reproduces the lag (58-67s on an idle pod). `01` did not reproduce stale config after an in-place restart (4 of 4 fine): the container restart appears to refresh the volume first, so the practical impact of 1 and 9 may be lower than assumed. One environment only. |
 | 14 | medium | `TestReconcileConfigMapPropagationTimeoutDefault` | Failing on the "reconcile section without timeout" case. |
 
 Open questions, in the order they unblock work:
@@ -297,9 +297,9 @@ Open questions, in the order they unblock work:
 
 ## Reproducing in a live cluster
 
-The operator has no fault-injection hooks and the e2e suite (`tests/e2e`, Python, minikube-based)
-has none either, so a runtime reproduction needs either external injection (race-prone) or new
-failpoints.
+`tests/kind` has a kind-based suite (see its README) for 1, 2, 4, 9, 10, 11, 12 and 13. It uses no
+fault-injection hooks: Abort is induced with an image that is missing from the node, then made
+available. Bugs 5 and 6 were not exercised live.
 
 ## Proposed handling for 9 (propagation wait lost on operator restart)
 
