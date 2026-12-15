@@ -82,3 +82,48 @@ func TestHostSoftwareRestartWaitsForConfigMapPropagation(t *testing.T) {
 			waited, timeoutSeconds)
 	}
 }
+
+func restartWorkerWithoutKnownConfigMapWrite(timeoutSeconds int) (*worker, *restartPodFake, *api.Host) {
+	cr := &api.ClickHouseInstallation{ObjectMeta: meta.ObjectMeta{Namespace: "ns", Name: "chi"}}
+	cr.GetSpecT().Reconcile = &api.ChiReconcile{}
+	cr.GetReconcile().SetConfigMapPropagationTimeout(timeoutSeconds)
+	host := hostWithAddress("r1")
+	host.SetCR(cr)
+
+	pod := &restartPodFake{}
+	// A new Task has no ConfigMap write time, as after an operator restart.
+	w := &worker{
+		c:    &Controller{kube: &restartPodKube{pod: pod}},
+		a:    a.NewAnnouncer(nil, nil),
+		task: common.NewTask(nil, nil),
+	}
+	return w, pod, host
+}
+
+// After an operator restart the time of the last ConfigMap write is unknown:
+// it may have been moments before the restart. The first in-place restart of
+// a pass must then wait out the full propagation timeout, and later restarts
+// in the same pass must not wait again.
+func TestHostSoftwareRestartWaitsWhenConfigMapWriteTimeUnknown(t *testing.T) {
+	const timeoutSeconds = 1
+
+	w, pod, host := restartWorkerWithoutKnownConfigMapWrite(timeoutSeconds)
+
+	begin := time.Now()
+	_ = w.hostSoftwareRestart(context.Background(), host)
+
+	if pod.firstCall.IsZero() {
+		t.Fatal("restart sequence did not start")
+	}
+	if waited := pod.firstCall.Sub(begin); waited < timeoutSeconds*time.Second-100*time.Millisecond {
+		t.Fatalf("restart started %v after the pass began with an unknown ConfigMap write time, want at least the %ds propagation timeout",
+			waited, timeoutSeconds)
+	}
+
+	pod.firstCall = time.Time{}
+	second := time.Now()
+	_ = w.hostSoftwareRestart(context.Background(), host)
+	if waited := pod.firstCall.Sub(second); waited > 200*time.Millisecond {
+		t.Fatalf("second restart in the same pass waited %v, want no further wait", waited)
+	}
+}
